@@ -492,15 +492,29 @@ struct QuickCommandView: View {
            !aliases[idx].contains("*")
         {
             HStack(spacing: 0) {
-                Text(L10n.t("qc.aliasPrefix")).font(font).foregroundColor(mutedColor)
-                HighlightedLabel(
-                    text: aliases[idx],
-                    ranges: match?.ranges ?? [],
-                    baseColor: mutedColor,
-                    matchColor: matchColor,
-                    font: font
-                )
+                HStack(spacing: 0) {
+                    Text(L10n.t("qc.aliasPrefix")).font(font).foregroundColor(mutedColor)
+                    HighlightedLabel(
+                        text: aliases[idx],
+                        ranges: match?.ranges ?? [],
+                        baseColor: mutedColor,
+                        matchColor: matchColor,
+                        font: font
+                    )
+                }
+                .layoutPriority(1)
+                if let desc = cmd.description, !desc.isEmpty {
+                    Text(" · ")
+                        .font(font)
+                        .foregroundColor(mutedColor.opacity(0.6))
+                    Text(applyDisplayTemplate(desc, query: resolvedQuery(for: cmd)))
+                        .font(font)
+                        .foregroundColor(mutedColor)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
             }
+            .lineLimit(1)
         } else if let subtitle = rowSubtitle(item: item) {
             Text(subtitle)
                 .font(font)
@@ -533,13 +547,18 @@ struct QuickCommandView: View {
         case .application(let app):
             return app.path
         case .command(let cmd, let match):
-            if case .alias(let idx) = match?.field, let aliases = cmd.aliases, idx < aliases.count, !aliases[idx].contains("*") {
-                return "Alias: \(aliases[idx])"
-            }
-            if let desc = cmd.description, !desc.isEmpty {
+            let descText: String? = {
+                guard let desc = cmd.description, !desc.isEmpty else { return nil }
                 return applyDisplayTemplate(desc, query: resolvedQuery(for: cmd))
+            }()
+            if case .alias(let idx) = match?.field, let aliases = cmd.aliases, idx < aliases.count, !aliases[idx].contains("*") {
+                let aliasText = "\(L10n.t("qc.aliasPrefix"))\(aliases[idx])"
+                if let descText {
+                    return "\(aliasText) · \(descText)"
+                }
+                return aliasText
             }
-            return nil
+            return descText
         }
     }
 
