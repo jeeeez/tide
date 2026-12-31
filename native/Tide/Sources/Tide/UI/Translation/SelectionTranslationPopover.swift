@@ -7,6 +7,9 @@ final class SelectionTranslationPopoverController: NSObject, NSWindowDelegate {
     let viewModel: TranslationViewModel
     private var panel: SelectionFloatingPanel?
     private var isPinned = false
+    private var currentWidth: CGFloat = 400
+    private var currentMaxBodyHeight: CGFloat = 260
+    private var lastAppliedHeight: CGFloat = 0
 
     init(controller: AppController) {
         self.controller = controller
@@ -28,6 +31,15 @@ final class SelectionTranslationPopoverController: NSObject, NSWindowDelegate {
         panel.appearance = theme.nsAppearance
         panel.isPinned = isPinned
 
+        let dims = Self.preferredDimensions(for: incomingText)
+        currentWidth = dims.width
+        currentMaxBodyHeight = dims.maxBodyHeight
+        lastAppliedHeight = 0
+
+        let initialHeight = min(dims.maxBodyHeight, Self.estimatedInitialBodyHeight(for: incomingText, width: dims.width)) + Self.chromeHeight
+        panel.setContentSize(NSSize(width: dims.width, height: initialHeight))
+        lastAppliedHeight = initialHeight
+
         let anchor = NSEvent.mouseLocation
         position(panel, near: anchor)
 
@@ -41,6 +53,32 @@ final class SelectionTranslationPopoverController: NSObject, NSWindowDelegate {
 
         panel.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+    }
+
+    func updateContentHeight(_ measuredBodyHeight: CGFloat, bannerHeight: CGFloat) {
+        guard let panel else { return }
+        let clampedBody = min(currentMaxBodyHeight, max(72, ceil(measuredBodyHeight)))
+        let targetHeight = clampedBody + Self.chromeHeight + ceil(bannerHeight)
+        guard abs(targetHeight - lastAppliedHeight) >= 2 else { return }
+        lastAppliedHeight = targetHeight
+
+        // Keep top edge anchored so the popover expands/contracts downward smoothly.
+        var frame = panel.frame
+        let topY = frame.maxY
+        frame.size.width = currentWidth
+        frame.size.height = targetHeight
+        frame.origin.y = topY - targetHeight
+
+        if let screen = NSScreen.screens.first(where: { $0.frame.intersects(frame) }) ?? NSScreen.main {
+            let visible = screen.visibleFrame
+            if frame.minY < visible.minY + 8 {
+                frame.origin.y = visible.minY + 8
+            }
+            if frame.maxY > visible.maxY - 8 {
+                frame.origin.y = visible.maxY - frame.height - 8
+            }
+        }
+        panel.setFrame(frame, display: true, animate: false)
     }
 
     func close() {
@@ -57,15 +95,63 @@ final class SelectionTranslationPopoverController: NSObject, NSWindowDelegate {
     func expandToMainWindow() {
         let text = viewModel.sourceText
         close()
-        controller.openTranslation(incomingText: text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : text, fromSelection: false)
+        controller.openTranslation(
+            incomingText: text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : text,
+            fromSelection: false
+        )
     }
 
     func windowDidResignKey(_ notification: Notification) {
         guard !isPinned else { return }
-        // Keep popover open while presenting an alert/sheet or interacting with a model popover.
         if let panel, panel.attachedSheet != nil { return }
         if NSApp.windows.contains(where: { $0.parent == panel && $0.isVisible }) { return }
         close()
+    }
+
+    static let chromeHeight: CGFloat = 76 // header (36) + footer (38) + dividers (2)
+
+    static func preferredDimensions(for text: String?) -> (width: CGFloat, maxBodyHeight: CGFloat) {
+        let trimmed = (text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            return (width: 400, maxBodyHeight: 240)
+        }
+        let charCount = trimmed.count
+        let lineCount = trimmed.components(separatedBy: .newlines).count
+
+        let width: CGFloat
+        if charCount >= 400 || lineCount >= 8 {
+            width = 620
+        } else if charCount >= 180 || lineCount >= 4 {
+            width = 540
+        } else if charCount >= 70 || lineCount >= 2 {
+            width = 460
+        } else {
+            width = 400
+        }
+
+        let maxBodyHeight: CGFloat
+        if charCount >= 600 || lineCount >= 12 {
+            maxBodyHeight = 520
+        } else if charCount >= 260 || lineCount >= 6 {
+            maxBodyHeight = 440
+        } else if charCount >= 100 || lineCount >= 3 {
+            maxBodyHeight = 360
+        } else {
+            maxBodyHeight = 280
+        }
+
+        return (width: width, maxBodyHeight: maxBodyHeight)
+    }
+
+    private static func estimatedInitialBodyHeight(for text: String?, width: CGFloat) -> CGFloat {
+        let trimmed = (text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return 90 }
+        let approxCharsPerLine = max(24, Int((width - 24) / 7.5))
+        let wrappedLines = trimmed.components(separatedBy: .newlines).reduce(0) { sum, line in
+            sum + max(1, (line.count + approxCharsPerLine - 1) / approxCharsPerLine)
+        }
+        let sourceHeight = CGFloat(min(6, wrappedLines)) * 18 + 24
+        return max(120, sourceHeight + 60)
     }
 
     private func ensurePanel() -> SelectionFloatingPanel {
@@ -81,7 +167,7 @@ final class SelectionTranslationPopoverController: NSObject, NSWindowDelegate {
         hosting.layer?.backgroundColor = .clear
 
         let panel = SelectionFloatingPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 390, height: 280),
+            contentRect: NSRect(x: 0, y: 0, width: 400, height: 200),
             styleMask: [.nonactivatingPanel, .borderless, .fullSizeContentView],
             backing: .buffered,
             defer: false
@@ -147,6 +233,20 @@ private struct WindowDragHandle: NSViewRepresentable {
     func updateNSView(_ nsView: WindowDragHandleView, context: Context) {}
 }
 
+private struct BodyHeightKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
+
+private struct BannerHeightKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
+
 private struct SelectionTranslationPopoverView: View {
     @ObservedObject var viewModel: TranslationViewModel
     let controller: AppController
@@ -155,6 +255,8 @@ private struct SelectionTranslationPopoverView: View {
     @State private var isPinned = false
     @State private var isModelPopoverOpen = false
     @State private var modelSearchText = ""
+    @State private var measuredBodyHeight: CGFloat = 120
+    @State private var measuredBannerHeight: CGFloat = 0
 
     private var theme: TideTheme { controller.currentTheme }
 
@@ -190,6 +292,10 @@ private struct SelectionTranslationPopoverView: View {
         return groups
     }
 
+    private var dimensions: (width: CGFloat, maxBodyHeight: CGFloat) {
+        SelectionTranslationPopoverController.preferredDimensions(for: viewModel.sourceText)
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             headerBar
@@ -197,6 +303,11 @@ private struct SelectionTranslationPopoverView: View {
 
             if let banner = viewModel.bannerMessage {
                 bannerBar(banner)
+                    .background(
+                        GeometryReader { geo in
+                            Color.clear.preference(key: BannerHeightKey.self, value: geo.size.height + 1)
+                        }
+                    )
                 Rectangle().fill(theme.appBorder).frame(height: 1)
             }
 
@@ -206,7 +317,7 @@ private struct SelectionTranslationPopoverView: View {
                         Text(viewModel.sourceText)
                             .font(theme.font(size: 12.5))
                             .foregroundColor(theme.appMuted)
-                            .lineLimit(4)
+                            .lineLimit(viewModel.sourceText.count > 160 ? 6 : 4)
                             .textSelection(.enabled)
                             .frame(maxWidth: .infinity, alignment: .leading)
                         Rectangle().fill(theme.appBorder.opacity(0.6)).frame(height: 1)
@@ -228,13 +339,18 @@ private struct SelectionTranslationPopoverView: View {
                 }
                 .padding(12)
                 .frame(maxWidth: .infinity, alignment: .topLeading)
+                .background(
+                    GeometryReader { geo in
+                        Color.clear.preference(key: BodyHeightKey.self, value: geo.size.height)
+                    }
+                )
             }
-            .frame(minHeight: 110, maxHeight: 330)
+            .frame(maxHeight: dimensions.maxBodyHeight)
 
             Rectangle().fill(theme.appBorder).frame(height: 1)
             footerBar
         }
-        .frame(width: 390)
+        .frame(width: dimensions.width)
         .foregroundColor(theme.appText)
         .background(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
@@ -245,6 +361,20 @@ private struct SelectionTranslationPopoverView: View {
             RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .strokeBorder(theme.appBorder, lineWidth: 1)
         )
+        .onPreferenceChange(BodyHeightKey.self) { height in
+            measuredBodyHeight = height
+            popoverController.updateContentHeight(height, bannerHeight: measuredBannerHeight)
+        }
+        .onPreferenceChange(BannerHeightKey.self) { height in
+            measuredBannerHeight = height
+            popoverController.updateContentHeight(measuredBodyHeight, bannerHeight: height)
+        }
+        .onChange(of: viewModel.bannerMessage) { newValue in
+            if newValue == nil {
+                measuredBannerHeight = 0
+                popoverController.updateContentHeight(measuredBodyHeight, bannerHeight: 0)
+            }
+        }
         .onExitCommand {
             if isModelPopoverOpen {
                 isModelPopoverOpen = false
@@ -460,6 +590,7 @@ private struct SelectionTranslationPopoverView: View {
                 )
             }
             .buttonStyle(.plain)
+            .help(viewModel.selectedModelOption?.label ?? L10n.t("translation.selectModel"))
             .pointerCursor()
             .popover(isPresented: $isModelPopoverOpen, arrowEdge: .bottom) {
                 VStack(spacing: 0) {
@@ -510,15 +641,16 @@ private struct SelectionTranslationPopoverView: View {
                                         .contentShape(Rectangle())
                                     }
                                     .buttonStyle(.plain)
+                                    .help(option.label)
                                     .pointerCursor()
                                 }
                             }
                         }
                         .padding(6)
                     }
-                    .frame(maxHeight: 200)
+                    .frame(maxHeight: 220)
                 }
-                .frame(width: 260)
+                .frame(width: 300)
                 .background(theme.appSurface)
             }
 

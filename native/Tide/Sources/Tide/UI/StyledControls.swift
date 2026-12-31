@@ -263,6 +263,12 @@ struct StyledSelect<Value: Hashable>: View {
         options.first(where: { $0.value == selection })?.label ?? "Select…"
     }
 
+    private var preferredPopoverWidth: CGFloat {
+        let maxChars = options.map { $0.label.count }.max() ?? 12
+        let estimated = CGFloat(maxChars) * 8.2 + 56
+        return min(520, max(220, estimated))
+    }
+
     var body: some View {
         Button {
             isOpen.toggle()
@@ -299,6 +305,7 @@ struct StyledSelect<Value: Hashable>: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .help(currentLabel)
         .onHover { hovering in
             isHovered = hovering
         }
@@ -320,9 +327,9 @@ struct StyledSelect<Value: Hashable>: View {
                     }
                     .padding(6)
                 }
-                .frame(maxHeight: 280)
+                .frame(maxHeight: 320)
             }
-            .frame(minWidth: 200, maxWidth: 320)
+            .frame(width: preferredPopoverWidth)
             .background(theme.appSurface)
         }
     }
@@ -365,6 +372,7 @@ private struct StyledSelectOptionRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .help(label)
         .onHover { isHovered = $0 }
         .pointerCursor()
     }
