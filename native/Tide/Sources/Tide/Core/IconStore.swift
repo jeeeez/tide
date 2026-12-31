@@ -85,6 +85,13 @@ enum IconStore {
         return builtInNames.contains(name)
     }
 
+    static func isTintableIcon(_ rawName: String?) -> Bool {
+        guard let rawName else { return false }
+        let name = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+        if name.isEmpty { return false }
+        return builtInNames.contains(name) || name.lowercased().hasSuffix(".svg")
+    }
+
     static func loadIcon(
         named rawName: String?,
         size: NSSize = NSSize(width: 64, height: 64),
@@ -94,7 +101,7 @@ enum IconStore {
         let name = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { return nil }
 
-        let shouldTint = tintColor != nil && isBuiltInIcon(name)
+        let shouldTint = tintColor != nil && isTintableIcon(name)
         let tintKey = shouldTint ? tintColor!.description : "none"
         let key = "\(name)@\(Int(size.width))x\(Int(size.height))#\(tintKey)"
         lock.lock()

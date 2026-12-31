@@ -445,8 +445,19 @@ struct QuickCommandView: View {
             HighlightedLabel(text: app.name, ranges: app.matchRanges, baseColor: textColor, matchColor: matchColor, font: font)
         case .command(let cmd, let match):
             let display = applyDisplayTemplate(controller.displayLabel(for: cmd), query: resolvedQuery(for: cmd))
-            let nameRanges = (match?.field == .name) ? (match?.ranges ?? []) : []
-            let labelRanges = (match?.field == .label) ? (match?.ranges ?? []) : []
+            let trimmedQuery = state.input.trimmingCharacters(in: .whitespacesAndNewlines)
+            let nameRanges: [TextMatchRange] = {
+                if match?.field == .name {
+                    return match?.ranges ?? []
+                }
+                return highlightRanges(in: cmd.name, for: trimmedQuery)
+            }()
+            let labelRanges: [TextMatchRange] = {
+                if match?.field == .label {
+                    return match?.ranges ?? []
+                }
+                return highlightRanges(in: display, for: trimmedQuery)
+            }()
             if display.isEmpty {
                 HighlightedLabel(text: cmd.name, ranges: nameRanges, baseColor: textColor, matchColor: matchColor, font: font)
             } else {
@@ -457,6 +468,18 @@ struct QuickCommandView: View {
                 }
             }
         }
+    }
+
+    private func highlightRanges(in text: String, for query: String) -> [TextMatchRange] {
+        guard !text.isEmpty, !query.isEmpty else { return [] }
+        let lowerText = text.lowercased()
+        let lowerQuery = query.lowercased()
+        if let range = lowerText.range(of: lowerQuery) {
+            let start = lowerText.distance(from: lowerText.startIndex, to: range.lowerBound)
+            let end = lowerText.distance(from: lowerText.startIndex, to: range.upperBound)
+            return [TextMatchRange(start: start, end: end)]
+        }
+        return []
     }
 
     @ViewBuilder

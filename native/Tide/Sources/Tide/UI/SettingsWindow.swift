@@ -1014,7 +1014,7 @@ private struct TrayIconAdvancedSheet: View {
     @State private var colorText = ""
 
     private var isBuiltIn: Bool {
-        IconStore.isBuiltInIcon(initialConfig.name)
+        IconStore.isTintableIcon(initialConfig.name)
     }
 
     private var effectiveTint: NSColor {
