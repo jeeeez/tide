@@ -20,6 +20,7 @@ enum TranslationStatus: Equatable {
 
 enum DictionaryUIState: Equatable {
     case idle
+    case available
     case loading
     case loaded(DictionaryEntry)
     case failed
@@ -75,6 +76,7 @@ final class TranslationViewModel: ObservableObject {
     @Published var focusToken = 0
     @Published var lastCompletedHistoryID: UUID?
     @Published var isHistoryNoticeUnavailableModel = false
+    @Published var lastUsage: AIUsage?
 
     private unowned let controller: AppController
     private let providerSnapshot = ProviderSnapshotBox()
@@ -234,6 +236,7 @@ final class TranslationViewModel: ObservableObject {
         sourceText = text
         translatedText = ""
         dictionaryState = .idle
+        lastUsage = nil
         lastCompletedHistoryID = nil
         lastCompletedSnapshot = nil
         updateDetectionAndAutoTarget(for: text)
@@ -390,6 +393,7 @@ final class TranslationViewModel: ObservableObject {
         showAccessibilityButton = false
         showNonStreamingRetry = false
         isHistoryNoticeUnavailableModel = false
+        lastUsage = nil
         lastCompletedHistoryID = nil
         lastCompletedSnapshot = nil
         status = .idle
@@ -500,6 +504,7 @@ final class TranslationViewModel: ObservableObject {
         } else {
             dictionaryState = .idle
         }
+        lastUsage = item.usage
         lastCompletedHistoryID = item.id
         lastCompletedSnapshot = (
             source: item.sourceLanguage,
@@ -645,6 +650,7 @@ final class TranslationViewModel: ObservableObject {
 
         translatedText = ""
         dictionaryState = .idle
+        lastUsage = nil
         showNonStreamingRetry = false
         status = .requesting
 
@@ -662,6 +668,7 @@ final class TranslationViewModel: ObservableObject {
             guard let self else { return }
             let historyGen = await TranslationHistoryStore.shared.currentGeneration()
             var accumulated = ""
+            var capturedUsage: AIUsage?
 
             do {
                 for try await event in self.translationService.translate(request) {
@@ -673,7 +680,8 @@ final class TranslationViewModel: ObservableObject {
                         if self.status != .streaming {
                             self.status = .streaming
                         }
-                    case .completed:
+                    case .completed(let usage):
+                        capturedUsage = usage
                         self.flushPendingStreamText()
                     }
                 }
@@ -685,6 +693,7 @@ final class TranslationViewModel: ObservableObject {
                     return
                 }
                 self.translatedText = finalText
+                self.lastUsage = capturedUsage
                 self.status = .completed
                 self.lastCompletedSnapshot = (
                     source: sourceCode,
@@ -693,7 +702,6 @@ final class TranslationViewModel: ObservableObject {
                     model: modelRef
                 )
 
-                var savedID: UUID?
                 if shouldSaveHistory {
                     let item = TranslationHistoryItem(
                         id: UUID(),
@@ -706,7 +714,8 @@ final class TranslationViewModel: ObservableObject {
                         modelRef: modelRef,
                         providerName: providerName,
                         modelName: modelName,
-                        dictionary: nil
+                        dictionary: nil,
+                        usage: capturedUsage
                     )
                     do {
                         let stored = try await TranslationHistoryStore.shared.append(
@@ -715,7 +724,6 @@ final class TranslationViewModel: ObservableObject {
                             limit: historyLimit
                         )
                         if stored && self.activeRequestID == requestID {
-                            savedID = item.id
                             self.lastCompletedHistoryID = item.id
                             self.loadHistory()
                         }
@@ -727,14 +735,7 @@ final class TranslationViewModel: ObservableObject {
                 }
 
                 if shouldLookupDictionary {
-                    self.startDictionaryLookup(
-                        word: trimmed,
-                        targetLanguage: targetCode,
-                        model: modelRef,
-                        requestID: requestID,
-                        historyItemID: savedID,
-                        expectedHistoryGeneration: historyGen
-                    )
+                    self.dictionaryState = .available
                 }
             } catch let error as AIClientError {
                 guard self.activeRequestID == requestID else { return }

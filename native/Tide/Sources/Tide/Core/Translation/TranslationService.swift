@@ -31,8 +31,8 @@ final class TranslationService: Translating, @unchecked Sendable {
                         switch event {
                         case .delta(let text):
                             continuation.yield(.delta(text))
-                        case .completed:
-                            continuation.yield(.completed)
+                        case .completed(_, let usage):
+                            continuation.yield(.completed(usage: usage))
                         }
                     }
                     continuation.finish()

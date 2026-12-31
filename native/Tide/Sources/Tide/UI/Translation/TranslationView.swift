@@ -462,6 +462,13 @@ struct TranslationView: View {
 
             Spacer()
 
+            if let usage = viewModel.lastUsage, !usage.formattedSummary.isEmpty {
+                Text(usage.formattedSummary)
+                    .font(.system(size: 11).monospacedDigit())
+                    .foregroundColor(theme.appMuted)
+                    .help(usage.formattedDetail)
+            }
+
             Text(viewModel.statusLabel)
                 .font(theme.font(size: 11.5))
                 .foregroundColor({

@@ -245,9 +245,50 @@ struct ChatRequest: Sendable {
     let stream: Bool
 }
 
+struct AIUsage: Codable, Equatable, Sendable {
+    let promptTokens: Int?
+    let completionTokens: Int?
+    let totalTokens: Int?
+    let costUSD: Double?
+
+    var effectiveTotalTokens: Int? {
+        if let totalTokens { return totalTokens }
+        if let p = promptTokens, let c = completionTokens { return p + c }
+        return nil
+    }
+
+    var formattedSummary: String {
+        var parts: [String] = []
+        if let total = effectiveTotalTokens, total > 0 {
+            parts.append("\(total) tok")
+        }
+        if let cost = costUSD, cost >= 0 {
+            if cost == 0 {
+                parts.append("$0")
+            } else if cost < 0.0001 {
+                parts.append(String(format: "$%.6f", cost))
+            } else if cost < 0.01 {
+                parts.append(String(format: "$%.5f", cost))
+            } else {
+                parts.append(String(format: "$%.4f", cost))
+            }
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    var formattedDetail: String {
+        var lines: [String] = []
+        if let p = promptTokens { lines.append("Input: \(p) tokens") }
+        if let c = completionTokens { lines.append("Output: \(c) tokens") }
+        if let t = effectiveTotalTokens { lines.append("Total: \(t) tokens") }
+        if let cost = costUSD { lines.append(String(format: "Cost: $%.6f", cost)) }
+        return lines.joined(separator: "\n")
+    }
+}
+
 enum ChatEvent: Sendable {
     case delta(String)
-    case completed(finishReason: String?)
+    case completed(finishReason: String?, usage: AIUsage? = nil)
 }
 
 enum AIClientError: Error, LocalizedError, Equatable, Sendable {

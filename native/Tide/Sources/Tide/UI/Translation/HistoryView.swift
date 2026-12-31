@@ -205,9 +205,18 @@ private struct HistoryRowView: View {
                 .font(theme.font(size: 10))
                 .foregroundColor(theme.appMuted.opacity(0.8))
 
-                Text(Self.timeFormatter.string(from: item.createdAt))
-                    .font(theme.font(size: 9.5))
-                    .foregroundColor(theme.appMuted.opacity(0.65))
+                HStack {
+                    Text(Self.timeFormatter.string(from: item.createdAt))
+                    if let usage = item.usage, !usage.formattedSummary.isEmpty {
+                        Text("·")
+                        Text(usage.formattedSummary)
+                            .monospacedDigit()
+                            .help(usage.formattedDetail)
+                    }
+                    Spacer()
+                }
+                .font(theme.font(size: 9.5))
+                .foregroundColor(theme.appMuted.opacity(0.65))
             }
             .padding(.horizontal, 9)
             .padding(.vertical, 7)

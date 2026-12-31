@@ -177,7 +177,7 @@ struct TranslationRequest: Sendable {
 
 enum TranslationEvent: Sendable {
     case delta(String)
-    case completed
+    case completed(usage: AIUsage? = nil)
 }
 
 protocol Translating: Sendable {
@@ -244,6 +244,7 @@ struct TranslationHistoryItem: Codable, Equatable, Identifiable, Sendable {
     let providerName: String
     let modelName: String
     var dictionary: DictionaryEntry?
+    var usage: AIUsage?
 }
 
 struct TranslationHistoryFile: Codable, Equatable, Sendable {

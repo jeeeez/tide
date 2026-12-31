@@ -118,7 +118,8 @@ final class OpenAICompatibleClient: AIClient, @unchecked Sendable {
         let body = ChatCompletionBody(
             model: chatRequest.modelID,
             stream: chatRequest.stream,
-            messages: chatRequest.messages.map { .init(role: $0.role, content: $0.content) }
+            messages: chatRequest.messages.map { .init(role: $0.role, content: $0.content) },
+            streamOptions: chatRequest.stream ? .init(includeUsage: true) : nil
         )
 
         var urlRequest = URLRequest(url: url)
@@ -148,9 +149,9 @@ final class OpenAICompatibleClient: AIClient, @unchecked Sendable {
                     try Task.checkCancellation()
                     data.append(byte)
                 }
-                let text = try Self.parseNonStreamingJSON(data)
+                let (text, usage) = try Self.parseNonStreamingJSON(data)
                 continuation.yield(.delta(text))
-                continuation.yield(.completed(finishReason: "stop"))
+                continuation.yield(.completed(finishReason: "stop", usage: usage))
                 continuation.finish()
                 return
             }
@@ -160,6 +161,7 @@ final class OpenAICompatibleClient: AIClient, @unchecked Sendable {
             var receivedText = false
             var sawDone = false
             var lastFinishReason: String?
+            var capturedUsage: AIUsage?
 
             func handlePayload(_ payload: String) throws {
                 let trimmed = payload.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -171,6 +173,9 @@ final class OpenAICompatibleClient: AIClient, @unchecked Sendable {
                 let chunk = try JSONDecoder().decode(ChatStreamChunk.self, from: data)
                 if chunk.error != nil {
                     throw AIClientError.streamInterrupted(reason: "provider_error")
+                }
+                if let usage = chunk.usage?.toModel() {
+                    capturedUsage = usage
                 }
                 if let choice = chunk.choices?.first {
                     if choice.error != nil {
@@ -217,7 +222,7 @@ final class OpenAICompatibleClient: AIClient, @unchecked Sendable {
                 throw AIClientError.streamInterrupted(reason: "unexpected_eof")
             }
 
-            continuation.yield(.completed(finishReason: lastFinishReason ?? "stop"))
+            continuation.yield(.completed(finishReason: lastFinishReason ?? "stop", usage: capturedUsage))
             continuation.finish()
         } else {
             let (data, response) = try await session.data(for: urlRequest)
@@ -228,9 +233,9 @@ final class OpenAICompatibleClient: AIClient, @unchecked Sendable {
             Logger.info("AI complete status=\(http.statusCode) elapsedMs=\(elapsedMs)")
             try Self.checkHTTPStatus(http)
 
-            let text = try Self.parseNonStreamingJSON(data)
+            let (text, usage) = try Self.parseNonStreamingJSON(data)
             continuation.yield(.delta(text))
-            continuation.yield(.completed(finishReason: "stop"))
+            continuation.yield(.completed(finishReason: "stop", usage: usage))
             continuation.finish()
         }
     }
@@ -307,7 +312,7 @@ final class OpenAICompatibleClient: AIClient, @unchecked Sendable {
         }
     }
 
-    private static func parseNonStreamingJSON(_ data: Data) throws -> String {
+    private static func parseNonStreamingJSON(_ data: Data) throws -> (String, AIUsage?) {
         let decoded = try JSONDecoder().decode(ChatCompletionResponse.self, from: data)
         if decoded.error != nil {
             throw AIClientError.invalidResponse
@@ -322,7 +327,7 @@ final class OpenAICompatibleClient: AIClient, @unchecked Sendable {
         guard !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw AIClientError.emptyResponse
         }
-        return content
+        return (content, decoded.usage?.toModel())
     }
 }
 
@@ -334,9 +339,51 @@ private struct ChatCompletionBody: Encodable {
         let content: String
     }
 
+    struct StreamOptions: Encodable {
+        let includeUsage: Bool
+
+        private enum CodingKeys: String, CodingKey {
+            case includeUsage = "include_usage"
+        }
+    }
+
     let model: String
     let stream: Bool
     let messages: [Message]
+    let streamOptions: StreamOptions?
+
+    private enum CodingKeys: String, CodingKey {
+        case model
+        case stream
+        case messages
+        case streamOptions = "stream_options"
+    }
+}
+
+private struct UsageDTO: Decodable {
+    let promptTokens: Int?
+    let completionTokens: Int?
+    let totalTokens: Int?
+    let cost: Double?
+
+    private enum CodingKeys: String, CodingKey {
+        case promptTokens = "prompt_tokens"
+        case completionTokens = "completion_tokens"
+        case totalTokens = "total_tokens"
+        case cost
+    }
+
+    func toModel() -> AIUsage? {
+        guard promptTokens != nil || completionTokens != nil || totalTokens != nil || cost != nil else {
+            return nil
+        }
+        return AIUsage(
+            promptTokens: promptTokens,
+            completionTokens: completionTokens,
+            totalTokens: totalTokens,
+            costUSD: cost
+        )
+    }
 }
 
 private struct ModelsResponse: Decodable {
@@ -403,6 +450,7 @@ private struct ChatCompletionResponse: Decodable {
 
     let choices: [Choice]?
     let error: ErrorEnvelope?
+    let usage: UsageDTO?
 }
 
 private struct ChatStreamChunk: Decodable {
@@ -424,4 +472,5 @@ private struct ChatStreamChunk: Decodable {
 
     let choices: [Choice]?
     let error: ErrorEnvelope?
+    let usage: UsageDTO?
 }

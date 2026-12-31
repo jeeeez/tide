@@ -7,6 +7,7 @@ struct TranslationSettingsView: View {
 
     @State private var showClearHistoryConfirm = false
     @State private var historyActionMessage = ""
+    @State private var isAccessibilityTrusted = AXIsProcessTrusted()
 
     private var translation: TranslationConfig {
         draft.translation ?? TranslationConfig()
@@ -70,9 +71,9 @@ struct TranslationSettingsView: View {
                     }
 
                     HStack(spacing: 10) {
-                        Image(systemName: AXIsProcessTrusted() ? "checkmark.shield" : "exclamationmark.shield")
-                            .foregroundColor(AXIsProcessTrusted() ? theme.accent : theme.appMuted)
-                        Text(AXIsProcessTrusted() ? L10n.t("translation.ax.granted") : L10n.t("translation.ax.notGranted"))
+                        Image(systemName: isAccessibilityTrusted ? "checkmark.shield" : "exclamationmark.shield")
+                            .foregroundColor(isAccessibilityTrusted ? theme.accent : theme.appMuted)
+                        Text(isAccessibilityTrusted ? L10n.t("translation.ax.granted") : L10n.t("translation.ax.notGranted"))
                             .font(theme.font(size: 12))
                             .foregroundColor(theme.appMuted)
                         Spacer()
@@ -119,8 +120,8 @@ struct TranslationSettingsView: View {
                         }
                     }
 
-                    Toggle(
-                        L10n.t("translation.settings.autoTranslate"),
+                    switchRow(
+                        title: L10n.t("translation.settings.autoTranslate"),
                         isOn: Binding(
                             get: { translation.effectiveAutoTranslate },
                             set: {
@@ -129,7 +130,6 @@ struct TranslationSettingsView: View {
                             }
                         )
                     )
-                    .toggleStyle(.switch)
 
                     StyledField(label: L10n.t("translation.settings.debounceMs"), theme: theme) {
                         StyledNumberField(
@@ -169,8 +169,8 @@ struct TranslationSettingsView: View {
                         )
                     }
 
-                    Toggle(
-                        L10n.t("translation.settings.rememberLastModel"),
+                    switchRow(
+                        title: L10n.t("translation.settings.rememberLastModel"),
                         isOn: Binding(
                             get: { translation.effectiveRememberLastModel },
                             set: {
@@ -179,10 +179,9 @@ struct TranslationSettingsView: View {
                             }
                         )
                     )
-                    .toggleStyle(.switch)
 
-                    Toggle(
-                        L10n.t("translation.settings.stream"),
+                    switchRow(
+                        title: L10n.t("translation.settings.stream"),
                         isOn: Binding(
                             get: { translation.effectiveStream },
                             set: {
@@ -191,7 +190,6 @@ struct TranslationSettingsView: View {
                             }
                         )
                     )
-                    .toggleStyle(.switch)
 
                     StyledField(label: L10n.t("translation.settings.styleInstruction"), theme: theme) {
                         VStack(alignment: .leading, spacing: 6) {
@@ -225,8 +223,8 @@ struct TranslationSettingsView: View {
                 }
 
                 sectionCard(title: L10n.t("translation.settings.dictionaryHistorySection")) {
-                    Toggle(
-                        L10n.t("translation.settings.dictionaryEnabled"),
+                    switchRow(
+                        title: L10n.t("translation.settings.dictionaryEnabled"),
                         isOn: Binding(
                             get: { translation.effectiveDictionaryEnabled },
                             set: {
@@ -235,7 +233,6 @@ struct TranslationSettingsView: View {
                             }
                         )
                     )
-                    .toggleStyle(.switch)
 
                     Text(L10n.t("translation.settings.dictionaryCostHint"))
                         .font(theme.font(size: 11))
@@ -243,8 +240,8 @@ struct TranslationSettingsView: View {
 
                     Rectangle().fill(theme.appBorder).frame(height: 1)
 
-                    Toggle(
-                        L10n.t("translation.settings.historyEnabled"),
+                    switchRow(
+                        title: L10n.t("translation.settings.historyEnabled"),
                         isOn: Binding(
                             get: { translation.effectiveHistoryEnabled },
                             set: {
@@ -258,7 +255,6 @@ struct TranslationSettingsView: View {
                             }
                         )
                     )
-                    .toggleStyle(.switch)
 
                     Text(L10n.t("translation.settings.historyPrivacyHint"))
                         .font(theme.font(size: 11))
@@ -312,6 +308,24 @@ struct TranslationSettingsView: View {
             }
         } message: {
             Text(L10n.t("history.clearMessage"))
+        }
+        .onAppear {
+            isAccessibilityTrusted = AXIsProcessTrusted()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            isAccessibilityTrusted = AXIsProcessTrusted()
+        }
+    }
+
+    private func switchRow(title: String, isOn: Binding<Bool>) -> some View {
+        HStack {
+            Text(title)
+                .font(theme.font(size: 13))
+                .foregroundColor(theme.appText)
+            Spacer()
+            Toggle("", isOn: isOn)
+                .labelsHidden()
+                .toggleStyle(.switch)
         }
     }
 

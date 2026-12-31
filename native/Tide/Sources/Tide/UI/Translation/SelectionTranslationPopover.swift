@@ -666,6 +666,12 @@ private struct SelectionTranslationPopoverView: View {
                 Image(systemName: "exclamationmark.triangle")
                     .font(.system(size: 11))
                     .foregroundColor(theme.danger)
+            } else if let usage = viewModel.lastUsage, !usage.formattedSummary.isEmpty {
+                Text(usage.formattedSummary)
+                    .font(.system(size: 10.5).monospacedDigit())
+                    .foregroundColor(theme.appMuted)
+                    .lineLimit(1)
+                    .help(usage.formattedDetail)
             }
 
             Button {
