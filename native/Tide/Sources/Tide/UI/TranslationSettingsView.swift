@@ -323,9 +323,7 @@ struct TranslationSettingsView: View {
                 .font(theme.font(size: 13))
                 .foregroundColor(theme.appText)
             Spacer()
-            Toggle("", isOn: isOn)
-                .labelsHidden()
-                .toggleStyle(.switch)
+            StyledSwitch(isOn: isOn, theme: theme)
         }
     }
 

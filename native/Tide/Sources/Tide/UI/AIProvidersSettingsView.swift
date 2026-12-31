@@ -212,16 +212,17 @@ struct AIProvidersSettingsView: View {
     }
 
     private func editorHeader(index: Int) -> some View {
-        HStack {
-            Toggle(
-                L10n.t("common.enabled"),
+        HStack(spacing: 10) {
+            StyledSwitch(
                 isOn: Binding(
                     get: { draft.aiProviders?[index].enabled ?? true },
                     set: { draft.aiProviders?[index].enabled = $0 }
-                )
+                ),
+                theme: theme
             )
-            .toggleStyle(.switch)
-            .font(theme.font(size: 12.5, weight: .medium))
+            Text(L10n.t("common.enabled"))
+                .font(theme.font(size: 13, weight: .medium))
+                .foregroundColor(theme.appText)
 
             Spacer()
 
