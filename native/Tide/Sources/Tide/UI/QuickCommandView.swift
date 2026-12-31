@@ -432,6 +432,7 @@ struct QuickCommandView: View {
         case .openInBrowser: return "arrow.up.right.square"
         case .openSettings: return "gearshape"
         case .quitApp: return "power"
+        case .translate: return "character.bubble"
         }
     }
 
@@ -637,7 +638,9 @@ struct QuickCommandView: View {
         case .command(let cmd, _):
             let raw = state.input.trimmingCharacters(in: .whitespacesAndNewlines)
             var query = ""
-            if cmd.effectiveRequiresInput {
+            if cmd.action == .translate {
+                query = resolvedQuery(for: cmd)
+            } else if cmd.effectiveRequiresInput {
                 if let explicit = CommandMatcher.findExplicitCommand(input: raw, in: [cmd]) {
                     query = String(raw.dropFirst(explicit.identifier.count)).trimmingCharacters(in: .whitespaces)
                     if query.isEmpty {

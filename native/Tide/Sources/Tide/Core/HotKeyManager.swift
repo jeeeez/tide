@@ -1,10 +1,15 @@
 import Carbon
 import Foundation
 
+enum HotKeyID: UInt32, CaseIterable {
+    case quickCommand = 1
+    case translateSelection = 2
+}
+
 final class HotKeyManager {
-    private var hotKeyRef: EventHotKeyRef?
+    private var hotKeyRefs: [HotKeyID: EventHotKeyRef] = [:]
+    private var callbacks: [HotKeyID: () -> Void] = [:]
     private var eventHandlerRef: EventHandlerRef?
-    private var callback: (() -> Void)?
 
     private static var activeInstance: HotKeyManager?
 
@@ -14,7 +19,7 @@ final class HotKeyManager {
     }
 
     deinit {
-        unregister()
+        unregisterAll()
         if let handler = eventHandlerRef {
             RemoveEventHandler(handler)
         }
@@ -38,9 +43,12 @@ final class HotKeyManager {
                     nil,
                     &hotKeyID
                 )
-                guard err == noErr, hotKeyID.id == 1 else { return noErr }
+                guard err == noErr,
+                      hotKeyID.signature == OSType(0x54494445),
+                      let id = HotKeyID(rawValue: hotKeyID.id)
+                else { return noErr }
                 DispatchQueue.main.async {
-                    HotKeyManager.activeInstance?.callback?()
+                    HotKeyManager.activeInstance?.callbacks[id]?()
                 }
                 return noErr
             },
@@ -55,42 +63,61 @@ final class HotKeyManager {
     }
 
     @discardableResult
-    func register(accelerator: String, onPress: @escaping () -> Void) -> Bool {
-        unregister()
-        callback = onPress
+    func register(id: HotKeyID = .quickCommand, accelerator: String, onPress: @escaping () -> Void) -> Bool {
+        unregister(id: id)
+        callbacks[id] = onPress
         guard let (keyCode, modifiers) = Self.parseAccelerator(accelerator) else {
-            Logger.error("Unsupported shortcut accelerator: \(accelerator)")
+            callbacks.removeValue(forKey: id)
+            Logger.error("Unsupported shortcut accelerator (\(id)): \(accelerator)")
             return false
         }
         var hotKeyID = EventHotKeyID()
         hotKeyID.signature = OSType(0x54494445) // "TIDE"
-        hotKeyID.id = 1
+        hotKeyID.id = id.rawValue
+        var ref: EventHotKeyRef?
         let status = RegisterEventHotKey(
             keyCode,
             modifiers,
             hotKeyID,
             GetApplicationEventTarget(),
             0,
-            &hotKeyRef
+            &ref
         )
-        if status == noErr {
-            Logger.info("Quick command shortcut registered: \(accelerator)")
+        if status == noErr, let ref {
+            hotKeyRefs[id] = ref
+            Logger.info("Shortcut registered (\(id)): \(accelerator)")
             return true
         }
-        Logger.error("RegisterEventHotKey failed (\(status)) for \(accelerator)")
+        callbacks.removeValue(forKey: id)
+        Logger.error("RegisterEventHotKey failed (\(status)) for \(id) \(accelerator)")
         return false
     }
 
-    func unregister() {
-        if let ref = hotKeyRef {
+    func unregister(id: HotKeyID = .quickCommand) {
+        if let ref = hotKeyRefs.removeValue(forKey: id) {
             UnregisterEventHotKey(ref)
-            hotKeyRef = nil
         }
+        callbacks.removeValue(forKey: id)
+    }
+
+    func unregisterAll() {
+        for id in Array(hotKeyRefs.keys) {
+            unregister(id: id)
+        }
+    }
+
+    static func normalizedCombo(_ accelerator: String) -> (UInt32, UInt32)? {
+        parseAccelerator(accelerator)
+    }
+
+    static func areConflicting(_ lhs: String, _ rhs: String) -> Bool {
+        guard let a = parseAccelerator(lhs), let b = parseAccelerator(rhs) else { return false }
+        return a.0 == b.0 && a.1 == b.1
     }
 
     static func parseAccelerator(_ accelerator: String) -> (UInt32, UInt32)? {
         let parts = accelerator.split(separator: "+").map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
-        guard let keyToken = parts.last else { return nil }
+        guard parts.count >= 2, let keyToken = parts.last else { return nil }
 
         var modifiers: UInt32 = 0
         for part in parts.dropLast() {
@@ -104,9 +131,13 @@ final class HotKeyManager {
             case "shift":
                 modifiers |= UInt32(shiftKey)
             default:
-                break
+                return nil
             }
         }
+
+        // Require at least one primary modifier (Cmd / Ctrl / Option)
+        let primaryMask = UInt32(cmdKey | controlKey | optionKey)
+        guard (modifiers & primaryMask) != 0 else { return nil }
 
         guard let keyCode = keyCodeMap[keyToken] else { return nil }
         return (keyCode, modifiers)

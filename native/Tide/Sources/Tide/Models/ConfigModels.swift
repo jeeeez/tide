@@ -9,6 +9,7 @@ enum QuickCommandAction: String, CaseIterable, Codable, Identifiable {
     case openInBrowser = "open-in-browser"
     case openSettings = "open-settings"
     case quitApp = "quit-app"
+    case translate = "translate"
 
     var id: String { rawValue }
 
@@ -20,12 +21,13 @@ enum QuickCommandAction: String, CaseIterable, Codable, Identifiable {
         case .openInBrowser: return L10n.t("action.openInBrowser")
         case .openSettings: return L10n.t("action.openSettings")
         case .quitApp: return L10n.t("action.quitApp")
+        case .translate: return L10n.t("action.translate")
         }
     }
 
     var shortActionLabel: String {
         switch self {
-        case .browserWindow, .openInBrowser, .openSettings: return L10n.t("action.open")
+        case .browserWindow, .openInBrowser, .openSettings, .translate: return L10n.t("action.open")
         case .copyValue: return L10n.t("action.copy")
         case .executeCommand: return L10n.t("action.run")
         case .quitApp: return L10n.t("action.quit")
@@ -344,6 +346,15 @@ struct QuickCommandEntry: Codable, Equatable, Identifiable {
         action: .openSettings,
         requiresInput: false
     )
+
+    static let builtInTranslate = QuickCommandEntry(
+        name: "Translate",
+        label: nil,
+        aliases: ["tr", "翻译"],
+        description: "AI translation",
+        action: .translate,
+        requiresInput: false
+    )
 }
 
 // MARK: - Root Config
@@ -405,19 +416,25 @@ struct TideConfig: Codable, Equatable {
     var description: String?
     var language: String?
     var quickCommand: QuickCommandConfig?
+    var aiProviders: [AIProviderConfig]?
+    var translation: TranslationConfig?
 
     init(
         icon: TrayIconValue? = nil,
         title: String? = "Tide",
         description: String? = "",
         language: String? = AppLanguage.en.rawValue,
-        quickCommand: QuickCommandConfig? = QuickCommandConfig()
+        quickCommand: QuickCommandConfig? = QuickCommandConfig(),
+        aiProviders: [AIProviderConfig]? = nil,
+        translation: TranslationConfig? = nil
     ) {
         self.icon = icon
         self.title = title
         self.description = description
         self.language = language
         self.quickCommand = quickCommand
+        self.aiProviders = aiProviders
+        self.translation = translation
     }
 
     static var defaultConfigPath: URL {

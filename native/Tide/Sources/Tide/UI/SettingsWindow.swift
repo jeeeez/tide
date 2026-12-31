@@ -8,6 +8,8 @@ enum SettingsSection: String, CaseIterable, Identifiable {
     case applications = "Applications"
     case openInBrowser = "Browsers"
     case preferences = "Preferences"
+    case aiProviders = "AI Providers"
+    case translation = "Translation"
     case about = "About"
 
     var id: String { rawValue }
@@ -19,6 +21,8 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .applications: return L10n.t("nav.applications")
         case .openInBrowser: return L10n.t("nav.browsers")
         case .preferences: return L10n.t("nav.preferences")
+        case .aiProviders: return L10n.t("nav.aiProviders")
+        case .translation: return L10n.t("nav.translation")
         case .about: return L10n.t("nav.about")
         }
     }
@@ -30,6 +34,8 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .applications: return "square.grid.2x2"
         case .openInBrowser: return "safari"
         case .preferences: return "slider.horizontal.3"
+        case .aiProviders: return "cpu"
+        case .translation: return "character.bubble"
         case .about: return "info.circle"
         }
     }
@@ -136,6 +142,7 @@ struct SettingsRootView: View {
     @State private var section: SettingsSection = .general
     @State private var draft: TideConfig = TideConfig()
     @State private var savedConfig: TideConfig = TideConfig()
+    @State private var pendingKeyChanges: [UUID: CredentialDraftChange] = [:]
     @State private var statusMessage = ""
     @State private var isError = false
     @State private var isSidebarCollapsed = false
@@ -147,7 +154,7 @@ struct SettingsRootView: View {
     }
 
     private var isDirty: Bool {
-        draft != savedConfig
+        draft != savedConfig || !pendingKeyChanges.isEmpty
     }
 
     var body: some View {
@@ -169,6 +176,10 @@ struct SettingsRootView: View {
                         OpenInBrowserSettingsView(draft: $draft, theme: theme)
                     case .preferences:
                         PreferencesSettingsView(draft: $draft, theme: theme)
+                    case .aiProviders:
+                        AIProvidersSettingsView(draft: $draft, pendingKeyChanges: $pendingKeyChanges, theme: theme)
+                    case .translation:
+                        TranslationSettingsView(draft: $draft, theme: theme)
                     case .about:
                         AboutSettingsView(theme: theme)
                     }
@@ -191,8 +202,11 @@ struct SettingsRootView: View {
         .onChange(of: draft) { _ in
             syncBridge()
         }
+        .onChange(of: pendingKeyChanges) { _ in
+            syncBridge()
+        }
         .onReceive(controller.$config) { newConfig in
-            let wasDirty = draft != savedConfig
+            let wasDirty = draft != savedConfig || !pendingKeyChanges.isEmpty
             savedConfig = newConfig
             if !wasDirty {
                 draft = newConfig
@@ -202,24 +216,13 @@ struct SettingsRootView: View {
     }
 
     private func syncBridge() {
-        bridge.isDirty = (draft != savedConfig)
+        bridge.isDirty = isDirty
         bridge.save = { [self] in
-            do {
-                try controller.saveConfig(draft)
-                savedConfig = controller.config
-                draft = controller.config
-                statusMessage = L10n.t("common.saved")
-                isError = false
-                bridge.isDirty = false
-                return true
-            } catch {
-                statusMessage = error.localizedDescription
-                isError = true
-                return false
-            }
+            performSave()
         }
         bridge.discard = { [self] in
             draft = savedConfig
+            pendingKeyChanges.removeAll()
             statusMessage = ""
             isError = false
             bridge.isDirty = false
@@ -378,6 +381,7 @@ struct SettingsRootView: View {
                 ) {
                     controller.loadConfig()
                     draft = controller.config
+                    pendingKeyChanges.removeAll()
                     statusMessage = L10n.t("common.reloaded")
                     isError = false
                 }
@@ -417,14 +421,86 @@ struct SettingsRootView: View {
     }
 
     private func save() {
+        _ = performSave()
+    }
+
+    private func performSave() -> Bool {
+        // Validate shortcut conflicts before saving.
+        let qcEnabled = draft.quickCommand?.enabled != false
+        let qcShortcut = draft.quickCommand?.shortcut ?? "CommandOrControl+Shift+Space"
+        let trShortcut = (draft.translation ?? TranslationConfig()).effectiveSelectionShortcut
+        if qcEnabled && !trShortcut.isEmpty && HotKeyManager.areConflicting(qcShortcut, trShortcut) {
+            statusMessage = L10n.t("translation.settings.shortcutConflict")
+            isError = true
+            return false
+        }
+
+        // Validate AI providers before touching Keychain.
+        let providers = draft.aiProviders ?? []
+        var seenIDs = Set<UUID>()
+        for provider in providers {
+            if !seenIDs.insert(provider.id).inserted {
+                statusMessage = L10n.t("ai.validation.duplicateID")
+                isError = true
+                return false
+            }
+            let pending = pendingKeyChanges[provider.id] ?? .unchanged
+            if let message = ProviderRegistry.validateProvider(provider, pendingAPIKeyChange: pending) {
+                statusMessage = message
+                isError = true
+                return false
+            }
+        }
+
+        // Stage Keychain additions/replacements with rollback snapshots.
+        var rollbackActions: [() -> Void] = []
+        var deferredDeletes: [(UUID, String)] = []
+
         do {
+            for provider in providers {
+                guard let change = pendingKeyChanges[provider.id], change != .unchanged else { continue }
+                guard case .success(let normalized) = ProviderRegistry.normalizeBaseURL(provider.baseURL) else {
+                    throw AIClientError.invalidBaseURL(provider.baseURL)
+                }
+                let previous = try ProviderCredentialStore.readKey(providerID: provider.id, normalizedBaseURL: normalized)
+                switch change {
+                case .replace(let newKey):
+                    let trimmed = newKey.trimmingCharacters(in: .whitespacesAndNewlines)
+                    try ProviderCredentialStore.saveKey(trimmed, providerID: provider.id, normalizedBaseURL: normalized)
+                    rollbackActions.append {
+                        if let previous {
+                            try? ProviderCredentialStore.saveKey(previous, providerID: provider.id, normalizedBaseURL: normalized)
+                        } else {
+                            try? ProviderCredentialStore.deleteKey(providerID: provider.id, normalizedBaseURL: normalized)
+                        }
+                    }
+                case .remove:
+                    deferredDeletes.append((provider.id, normalized))
+                case .unchanged:
+                    break
+                }
+            }
+
             try controller.saveConfig(draft)
+
+            // Execute deferred deletions only after config save succeeds.
+            for (pid, url) in deferredDeletes {
+                try? ProviderCredentialStore.deleteKey(providerID: pid, normalizedBaseURL: url)
+            }
+            savedConfig = controller.config
             draft = controller.config
+            pendingKeyChanges.removeAll()
             statusMessage = L10n.t("common.saved")
             isError = false
+            bridge.isDirty = false
+            return true
         } catch {
+            for rollback in rollbackActions.reversed() {
+                rollback()
+            }
             statusMessage = error.localizedDescription
             isError = true
+            return false
         }
     }
 }

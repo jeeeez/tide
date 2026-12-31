@@ -23,15 +23,29 @@ final class AppController: ObservableObject {
 
     var allCommands: [QuickCommandEntry] {
         var result = (config.quickCommand?.commands ?? []).filter { !$0.name.trimmingCharacters(in: .whitespaces).isEmpty }
-        var seen = Set(result.map { $0.name.lowercased() })
-        if !seen.contains(QuickCommandEntry.builtInSettings.name.lowercased()) {
+        var seenNames = Set(result.map { $0.name.trimmingCharacters(in: .whitespaces).lowercased() })
+        var seenIdentifiers = Set(result.flatMap { $0.identifiers })
+
+        if !seenNames.contains(QuickCommandEntry.builtInSettings.name.lowercased()) {
             result.append(.builtInSettings)
-            seen.insert(QuickCommandEntry.builtInSettings.name.lowercased())
+            seenNames.insert(QuickCommandEntry.builtInSettings.name.lowercased())
+            seenIdentifiers.formUnion(QuickCommandEntry.builtInSettings.identifiers)
+        }
+
+        let trName = QuickCommandEntry.builtInTranslate.name.lowercased()
+        if !seenNames.contains(trName) {
+            var entry = QuickCommandEntry.builtInTranslate
+            let filteredAliases = (entry.aliases ?? []).filter { alias in
+                !seenIdentifiers.contains(alias.trimmingCharacters(in: .whitespaces).lowercased())
+            }
+            entry.aliases = filteredAliases
+            result.append(entry)
         }
         return result
     }
 
     private let hotKeyManager = HotKeyManager()
+    private let selectionReader = SelectionReader()
     private var statusItem: NSStatusItem?
     private var fileMonitor: DispatchSourceFileSystemObject?
     private var monitorFD: Int32 = -1
@@ -40,8 +54,11 @@ final class AppController: ObservableObject {
     private var visibleCommandKeys: Set<String> = []
     private var panel: QuickCommandPanel?
     private var settingsWindowController: SettingsWindowController?
+    private var translationWindowController: TranslationWindowController?
+    private var selectionPopoverController: SelectionTranslationPopoverController?
     private var lastQuickCommandScreen: NSScreen?
     private var configRevision = 0
+    @Published var selectionShortcutError: String?
 
     private init() {}
 
@@ -86,6 +103,10 @@ final class AppController: ObservableObject {
         updateShortcut()
         NSApp.appearance = currentTheme.nsAppearance
         settingsWindowController?.applyTheme(currentTheme)
+        translationWindowController?.applyTheme(currentTheme)
+        translationWindowController?.refreshFromConfig()
+        selectionPopoverController?.applyTheme(currentTheme)
+        selectionPopoverController?.refreshFromConfig()
         panel?.applyTheme(currentTheme)
         if let oib = config.quickCommand?.openInBrowser {
             BrowserRouter.syncDefaultProtocolClients(config: oib)
@@ -196,23 +217,94 @@ final class AppController: ObservableObject {
     // MARK: - Shortcut & Panel
 
     private func updateShortcut() {
-        guard config.quickCommand?.enabled != false else {
-            hotKeyManager.unregister()
-            return
+        let qcEnabled = config.quickCommand?.enabled != false
+        let qcShortcut = (config.quickCommand?.shortcut?.trimmingCharacters(in: .whitespaces)).flatMap { $0.isEmpty ? nil : $0 }
+            ?? "CommandOrControl+Shift+Space"
+
+        if qcEnabled {
+            hotKeyManager.register(id: .quickCommand, accelerator: qcShortcut) { [weak self] in
+                self?.toggleQuickCommand()
+            }
+        } else {
+            hotKeyManager.unregister(id: .quickCommand)
         }
-        let accelerator = config.quickCommand?.shortcut?.trimmingCharacters(in: .whitespaces)
-        let target = (accelerator?.isEmpty == false) ? accelerator! : "CommandOrControl+Shift+Space"
-        hotKeyManager.register(accelerator: target) { [weak self] in
-            self?.toggleQuickCommand()
+
+        let trShortcut = (config.translation ?? TranslationConfig()).effectiveSelectionShortcut
+        if trShortcut.isEmpty {
+            hotKeyManager.unregister(id: .translateSelection)
+            selectionShortcutError = nil
+        } else if qcEnabled && HotKeyManager.areConflicting(qcShortcut, trShortcut) {
+            hotKeyManager.unregister(id: .translateSelection)
+            selectionShortcutError = L10n.t("translation.settings.shortcutConflict")
+            Logger.warn("Translation selection shortcut conflicts with Quick Command shortcut")
+        } else {
+            let ok = hotKeyManager.register(id: .translateSelection, accelerator: trShortcut) { [weak self] in
+                self?.handleSelectionShortcut()
+            }
+            selectionShortcutError = ok ? nil : L10n.t("translation.settings.shortcutRegisterFailed")
         }
     }
 
     func suspendShortcut() {
-        hotKeyManager.unregister()
+        hotKeyManager.unregisterAll()
     }
 
     func resumeShortcut() {
         updateShortcut()
+    }
+
+    func handleSelectionShortcut() {
+        let triggerID = selectionReader.nextTriggerID()
+        selectionReader.readSelection(triggerID: triggerID) { [weak self] result in
+            Task { @MainActor in
+                guard let self else { return }
+                switch result {
+                case .text(let selected):
+                    self.showSelectionPopover(incomingText: selected, readFailure: nil)
+                case .selfApp:
+                    self.openTranslation(incomingText: nil, fromSelection: false)
+                case .stale:
+                    break
+                default:
+                    self.showSelectionPopover(incomingText: nil, readFailure: result)
+                }
+            }
+        }
+    }
+
+    func showSelectionPopover(incomingText: String?, readFailure: SelectionReadResult?) {
+        hideQuickCommand()
+        if selectionPopoverController == nil {
+            selectionPopoverController = SelectionTranslationPopoverController(controller: self)
+        }
+        selectionPopoverController?.show(
+            theme: currentTheme,
+            incomingText: incomingText,
+            readFailure: readFailure
+        )
+    }
+
+    func openTranslation(incomingText: String? = nil, fromSelection: Bool = false) {
+        let targetScreen = lastQuickCommandScreen
+            ?? NSScreen.screens.first { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) }
+            ?? NSScreen.main
+        hideQuickCommand()
+        if translationWindowController == nil {
+            translationWindowController = TranslationWindowController(controller: self)
+        }
+        translationWindowController?.show(
+            theme: currentTheme,
+            preferredScreen: targetScreen,
+            incomingText: incomingText,
+            fromSelection: fromSelection
+        )
+    }
+
+    func refreshTranslationWindow() {
+        translationWindowController?.refreshFromConfig()
+        translationWindowController?.viewModel.loadHistory()
+        selectionPopoverController?.refreshFromConfig()
+        selectionPopoverController?.viewModel.loadHistory()
     }
 
     func toggleQuickCommand() {
@@ -351,11 +443,15 @@ final class AppController: ObservableObject {
 
     // MARK: - Execution
 
-    func copyText(_ text: String) {
+    func writeClipboardSilently(_ text: String) {
         let pb = NSPasteboard.general
         pb.clearContents()
         pb.setString(text, forType: .string)
-        Logger.info("Quick command copy text: \(text)")
+    }
+
+    func copyText(_ text: String) {
+        writeClipboardSilently(text)
+        Logger.info("Quick command copied value (len=\(text.count))")
         hideQuickCommand()
     }
 
@@ -425,6 +521,10 @@ final class AppController: ObservableObject {
         case .quitApp:
             Logger.info("Quick command quit '\(command.name)'")
             NSApp.terminate(nil)
+
+        case .translate:
+            let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+            openTranslation(incomingText: trimmed.isEmpty ? nil : query, fromSelection: false)
         }
     }
 

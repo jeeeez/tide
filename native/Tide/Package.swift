@@ -21,6 +21,9 @@ let package = Package(
                 .linkedFramework("CoreServices"),
                 .linkedFramework("ImageIO"),
                 .linkedFramework("UniformTypeIdentifiers"),
+                .linkedFramework("ApplicationServices"),
+                .linkedFramework("Security"),
+                .linkedFramework("NaturalLanguage"),
             ]
         ),
     ]
