@@ -222,6 +222,7 @@ struct SettingsRootView: View {
         }
         bridge.discard = { [self] in
             draft = savedConfig
+            LocalizationManager.shared.setLanguage(AppLanguage.resolve(savedConfig.language))
             pendingKeyChanges.removeAll()
             statusMessage = ""
             isError = false

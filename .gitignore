@@ -10,6 +10,9 @@ native/Tide/.build
 native/Tide/build
 .build
 
+# Rust build artifacts
+native/Tide/target
+
 # IDE
 .idea
 .vscode
